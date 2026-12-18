@@ -38,6 +38,8 @@ public enum PanelModule
     Block,
     /// <summary>Just the grid points and cell outlines, for PanelingTools or Grasshopper to fill.</summary>
     GridOnly,
+    /// <summary>A Rhino object you pick, fitted into every panel and raised by the pattern.</summary>
+    Custom,
 }
 
 /// <summary>
@@ -91,4 +93,10 @@ public sealed record PatternSpec
 
     /// <summary>Flip the field: high becomes low.</summary>
     public bool Invert { get; init; }
+
+    /// <summary>For <see cref="PanelModule.Custom"/>: the id of the Rhino object fitted into each panel.</summary>
+    public string? CustomModuleId { get; init; }
+
+    /// <summary>On a single face's own pattern: leave that face without panels.</summary>
+    public bool Skip { get; init; }
 }

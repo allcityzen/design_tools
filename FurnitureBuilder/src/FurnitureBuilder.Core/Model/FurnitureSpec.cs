@@ -18,6 +18,22 @@ public sealed class FurnitureSpec
 
     public PatternSpec Pattern { get; set; } = new();
 
+    /// <summary>
+    /// When true, a block part's four sides are patterned as one band that wraps around it, and its top and bottom in
+    /// plan, so a leg or a table top reads as one patterned object. When false, every face has its own pattern area.
+    /// </summary>
+    public bool WrapParts { get; set; }
+
+    /// <summary>Faces with their own pattern, by face name ("Top top", "Leg front left front"…). Others use <see cref="Pattern"/>.</summary>
+    public Dictionary<string, PatternSpec> FaceOverrides { get; set; } = new();
+
+    /// <summary>For <see cref="FurnitureKind.Custom"/>: the picked objects, as "objectId" or "objectId:faceIndex".</summary>
+    public List<string> CustomSources { get; set; } = [];
+
+    /// <summary>The pattern a face uses: its own when it has one, otherwise the shared one.</summary>
+    public PatternSpec PatternFor(string faceName) =>
+        FaceOverrides.TryGetValue(faceName, out var own) ? own : Pattern;
+
     public double Get(string key)
     {
         var def = FurnitureCatalog.Parameters(Kind).FirstOrDefault(p => p.Key == key)
@@ -52,5 +68,8 @@ public sealed class FurnitureSpec
         PanelRoles = [.. PanelRoles],
         PanelFaces = PanelFaces,
         Pattern = Pattern with { },
+        WrapParts = WrapParts,
+        FaceOverrides = FaceOverrides.ToDictionary(kv => kv.Key, kv => kv.Value with { }),
+        CustomSources = [.. CustomSources],
     };
 }

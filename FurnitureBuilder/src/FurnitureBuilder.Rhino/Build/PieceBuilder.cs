@@ -8,11 +8,16 @@ namespace FurnitureBuilder.Rhino.Build;
 /// <summary>A solid part of the piece.</summary>
 public sealed record BodyPart(string Name, PartRole Role, Brep Brep);
 
-/// <summary>One face broken into panels: the face itself, its moved grid points and its panel shapes.</summary>
-public sealed record PanelledFace(string Name, Brep Face, Point3d[,] Grid, IReadOnlyList<PanelShape> Shapes)
+/// <summary>
+/// One face broken into panels: the face itself, its moved grid points, the pattern it used, its panel shapes, and for a
+/// custom panel shape the cells the picked object is fitted into.
+/// </summary>
+public sealed record PanelledFace(string Name, Brep Face, Point3d[,] Grid, PatternSpec Pattern, IReadOnlyList<PanelShape> Shapes,
+    IReadOnlyList<PanelCell> CustomCells, CustomModule? Custom)
 {
     public int CountU => Grid.GetLength(0) - 1;
     public int CountV => Grid.GetLength(1) - 1;
+    public int PanelCount => Shapes.Count + (Custom == null ? 0 : CustomCells.Count);
 }
 
 /// <summary>Everything built for one setting of the builder window, in inches, at the origin.</summary>
@@ -20,8 +25,12 @@ public sealed class PieceResult
 {
     public List<BodyPart> Body { get; } = [];
     public List<PanelledFace> Faces { get; } = [];
+
+    /// <summary>Every face that could take panels with the current part and side choices, skipped ones included.</summary>
+    public List<string> FaceNames { get; } = [];
+
     public List<string> Warnings { get; } = [];
-    public int PanelCount => Faces.Sum(f => f.Shapes.Count);
+    public int PanelCount => Faces.Sum(f => f.PanelCount);
 }
 
 /// <summary>
@@ -36,17 +45,33 @@ public static class PieceBuilder
     public const int PanelLimit = 20000;
 
     /// <param name="custom">For <see cref="FurnitureKind.Custom"/>: the picked surfaces, already in inches.</param>
-    public static PieceResult Build(FurnitureSpec spec, IReadOnlyList<(string Name, Brep Brep)>? custom = null)
+    /// <param name="findModule">Finds the object a custom panel shape names by id; null when it is gone.</param>
+    public static PieceResult Build(FurnitureSpec spec, IReadOnlyList<(string Name, Brep Brep)>? custom = null,
+        Func<string, GeometryBase?>? findModule = null)
     {
         var result = new PieceResult();
-        var engine = new PatternEngine(spec.Pattern);
+        var modules = new Dictionary<string, CustomModule?>();
+        CustomModule? ModuleFor(PatternSpec p)
+        {
+            if (p.Module != PanelModule.Custom) return null;
+            var id = p.CustomModuleId ?? "";
+            if (!modules.TryGetValue(id, out var m))
+            {
+                var g = id.Length > 0 ? findModule?.Invoke(id) : null;
+                m = g == null ? null : CustomModule.From(g);
+                modules[id] = m;
+                if (m == null) result.Warnings.Add("Pick a custom panel shape (Pattern ▸ Pick shape…).");
+            }
+            return m;
+        }
+
         if (spec.Kind == FurnitureKind.Custom)
         {
             if (custom == null || custom.Count == 0) result.Warnings.Add("Pick surfaces to panel.");
             else
                 foreach (var (name, brep) in custom)
                     for (var k = 0; k < brep.Faces.Count; k++)
-                        PanelFace(result, brep.Faces[k], brep.Faces.Count == 1 ? name : $"{name} face {k + 1}", engine);
+                        PanelFace(result, brep.Faces[k], brep.Faces.Count == 1 ? name : $"{name} face {k + 1}", spec, null, ModuleFor);
             return result;
         }
 
@@ -61,11 +86,14 @@ public static class PieceBuilder
                     if (brep == null) { result.Warnings.Add($"{box.Name} couldn't be made."); continue; }
                     result.Body.Add(new BodyPart(box.Name, box.Role, brep));
                     if (!panelThis) continue;
+                    var band = spec.WrapParts ? PatternArea.Band(box.Min, box.Size) : null;
+                    var plan = spec.WrapParts ? PatternArea.Plan(box.Min, box.Size) : null;
                     foreach (var face in brep.Faces)
                     {
                         var which = FaceOf(face);
-                        if (which != BoxFace.None && spec.PanelFaces.HasFlag(which))
-                            PanelFace(result, face, $"{box.Name} {which.ToString().ToLowerInvariant()}", engine);
+                        if (which == BoxFace.None || !spec.PanelFaces.HasFlag(which)) continue;
+                        var area = which is BoxFace.Top or BoxFace.Bottom ? plan : band;
+                        PanelFace(result, face, $"{box.Name} {which.ToString().ToLowerInvariant()}", spec, area, ModuleFor);
                     }
                     break;
                 }
@@ -77,12 +105,12 @@ public static class PieceBuilder
                     var solid = Brep.CreateFromOffsetFace(skin.Faces[0], -sheet.Thickness, Tolerance, false, true);
                     result.Body.Add(new BodyPart(sheet.Name, sheet.Role, solid ?? skin));
                     if (solid == null) result.Warnings.Add($"{sheet.Name} couldn't be thickened; it is a single surface.");
-                    if (panelThis) PanelFace(result, skin.Faces[0], $"{sheet.Name} outside", engine);
+                    if (panelThis) PanelFace(result, skin.Faces[0], $"{sheet.Name} outside", spec, null, ModuleFor);
                     break;
                 }
             }
         }
-        if (result.Faces.Count == 0 && result.Body.Count > 0)
+        if (result.FaceNames.Count == 0 && result.Body.Count > 0)
             result.Warnings.Add("No faces are panelled: tick a part and a face under Panels.");
         return result;
     }
@@ -118,14 +146,19 @@ public static class PieceBuilder
         return surface;
     }
 
-    /// <summary>Breaks one face into panels, skipping panels whose centre falls outside the face's trim.</summary>
-    private static void PanelFace(PieceResult result, BrepFace face, string name, PatternEngine engine)
+    /// <summary>Breaks one face into panels with its own or the shared pattern, skipping panels outside the face's trim.</summary>
+    private static void PanelFace(PieceResult result, BrepFace face, string name, FurnitureSpec spec, PatternArea? area,
+        Func<PatternSpec, CustomModule?> moduleFor)
     {
+        result.FaceNames.Add(name);
+        var pattern = spec.PatternFor(name);
+        if (pattern.Skip) return;
         if (result.PanelCount >= PanelLimit)
         {
             if (!result.Warnings.Any(w => w.StartsWith("Stopped at"))) result.Warnings.Add($"Stopped at {PanelLimit} panels: make the panels bigger.");
             return;
         }
+        var engine = new PatternEngine(pattern);
         var du = face.Domain(0);
         var dv = face.Domain(1);
         var lengthU = face.IsoCurve(0, dv.Mid)?.GetLength() ?? 0;
@@ -145,9 +178,11 @@ public static class PieceBuilder
             return new SurfaceFrame(V(point), V(n), V(su), V(sv));
         }
 
-        var grid = new PanelGrid(Evaluate, lengthU, lengthV, engine);
+        var grid = new PanelGrid(Evaluate, lengthU, lengthV, engine, area);
         var trimmed = !face.IsSurface;
+        var module = moduleFor(pattern);
         var shapes = new List<PanelShape>();
+        var cells = new List<PanelCell>();
         foreach (var cell in grid.Cells)
         {
             if (trimmed)
@@ -156,17 +191,32 @@ public static class PieceBuilder
                 var cv = dv.ParameterAt((cell.J + 0.5) / grid.CountV);
                 if (face.IsPointOnFace(cu, cv) == PointFaceRelation.Exterior) continue;
             }
-            var shape = ModuleBuilder.Build(cell, engine.Spec);
+            if (pattern.Module == PanelModule.Custom)
+            {
+                if (module != null) cells.Add(cell);
+                continue;
+            }
+            var shape = ModuleBuilder.Build(cell, pattern);
             if (shape != null) shapes.Add(shape);
         }
         var points = new Point3d[grid.CountU + 1, grid.CountV + 1];
         for (var i = 0; i <= grid.CountU; i++)
             for (var j = 0; j <= grid.CountV; j++)
                 points[i, j] = P(grid.Points[i, j]);
-        result.Faces.Add(new PanelledFace(name, face.DuplicateFace(false), points, shapes));
+        result.Faces.Add(new PanelledFace(name, face.DuplicateFace(false), points, pattern, shapes, cells, module));
     }
 
     /// <summary>All panels of a face as one mesh: quick to draw, and what "Panels as mesh" bakes.</summary>
+    public static Mesh ToMesh(PanelledFace face)
+    {
+        var mesh = ToMesh(face.Shapes);
+        if (face.Custom?.Mesh != null)
+            foreach (var cell in face.CustomCells)
+                if (face.Custom.FitMesh(cell, face.Pattern) is { } m) mesh.Append(m);
+        mesh.Normals.ComputeNormals();
+        return mesh;
+    }
+
     public static Mesh ToMesh(IEnumerable<PanelShape> shapes)
     {
         var mesh = new Mesh();

@@ -24,9 +24,25 @@ public static class ModuleBuilder
             PanelModule.Louver => Louver(c, n, cell.Motion.Field * spec.MaxRotation * Math.PI / 180),
             PanelModule.Perforated => Perforated(c, 0.15 + 0.7 * s),
             PanelModule.GridOnly => new PanelShape([c], false),
+            // Custom shapes are fitted on the Rhino side, which holds the picked object.
             _ => null,
         };
     }
+
+    /// <summary>
+    /// Where a custom shape's point lands in a cell: <paramref name="s"/>, <paramref name="t"/> and <paramref name="w"/>
+    /// run 0 to 1 across the shape's bounding box (X, Y, Z). X and Y follow the cell's (inset) corners, Z rises along
+    /// the normal by the panel depth times the pattern's strength there.
+    /// </summary>
+    public static Vec3 FitPoint(Vec3[] insetCorners, Vec3 normal, double height, double s, double t, double w)
+    {
+        var bottom = Vec3.Lerp(Vec3.Lerp(insetCorners[0], insetCorners[1], s), Vec3.Lerp(insetCorners[3], insetCorners[2], s), t);
+        return bottom + normal.Unit() * (height * w);
+    }
+
+    /// <summary>How tall a custom shape stands in a cell: the depth, scaled by the pattern as blocks are.</summary>
+    public static double CustomHeight(PanelCell cell, PatternSpec spec) =>
+        Math.Max(0.01, Math.Max(0, spec.Depth) * (0.15 + 0.85 * cell.Motion.Strength));
 
     /// <summary>Pulls each corner towards the centre so neighbouring panels are <paramref name="gap"/> apart.</summary>
     public static Vec3[]? Inset(Vec3[] corners, double gap)

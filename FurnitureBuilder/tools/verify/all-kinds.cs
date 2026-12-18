@@ -29,7 +29,10 @@ var specType = T("FurnitureBuilder.Core.Model.FurnitureSpec");
 var builder = T("FurnitureBuilder.Rhino.Build.PieceBuilder");
 var baker = T("FurnitureBuilder.Rhino.Build.PieceBaker");
 object Default(string kind) => specType.GetMethod("Default")!.Invoke(null, new[] { E("FurnitureBuilder.Core.Model.FurnitureKind", kind) })!;
-object Build(object spec) => builder.GetMethod("Build")!.Invoke(null, new object?[] { spec, null })!;
+Func<string, GeometryBase?> findModule = id => Guid.TryParse(id, out var g) ? doc.Objects.FindId(g)?.Geometry : null;
+object Build(object spec) => builder.GetMethod("Build")!.Invoke(null, new object?[] { spec, null, findModule })!;
+object Bake(object result, object spec, Point3d place, string? name = null) =>
+    baker.GetMethod("Bake")!.Invoke(null, new object?[] { doc, result, spec, Transform.Identity, place, E("FurnitureBuilder.Rhino.Build.PanelOutput", "Polysurfaces"), true, name })!;
 var fails = 0;
 
 // One of each kind, each with a different field and panel shape, laid out in a row.
@@ -58,8 +61,7 @@ foreach (var (kind, field, module) in looks)
     output.AppendLine($"{(bad ? "FAIL" : "PASS")} {kind} ({field}, {module}): {body.Count} parts ({invalid} invalid), {panels} panels on {faces.Count} faces. {warnings}");
     var bbox = BoundingBox.Empty;
     foreach (var b in body.Cast<object>()) bbox.Union(((Brep)Get(b, "Brep")!).GetBoundingBox(true));
-    var xf = Transform.Translation(x - bbox.Min.X, 0, 0);
-    var added = (int)baker.GetMethod("Bake")!.Invoke(null, new object?[] { doc, result, spec, xf, E("FurnitureBuilder.Rhino.Build.PanelOutput", "Polysurfaces"), true })!;
+    var added = (int)Bake(result, spec, new Point3d(x - bbox.Min.X, 0, 0));
     output.AppendLine($"     baked {added} objects at x = {x:0}");
     x += bbox.Max.X - bbox.Min.X + 18;
 }
@@ -86,6 +88,110 @@ foreach (var module in Enum.GetNames(T("FurnitureBuilder.Core.Patterns.PanelModu
     var ok = badPanels == 0 && total > 0;
     if (!ok) fails++;
     output.AppendLine($"{(ok ? "PASS" : "FAIL")} {module} panels on all 8 fields: {total} panels, {badPanels} not valid");
+}
+
+// Wrapping: a leg patterned as one band. With a wave across the band, the panels either side of a corner meet.
+{
+    var spec = Default("Table");
+    Set(spec, "PanelRoles", Activator.CreateInstance(typeof(List<>).MakeGenericType(T("FurnitureBuilder.Core.Model.PartRole")))!);
+    var roles = (System.Collections.IList)Get(spec, "PanelRoles")!;
+    roles.Add(E("FurnitureBuilder.Core.Model.PartRole", "Leg"));
+    Set(spec, "PanelFaces", Enum.ToObject(T("FurnitureBuilder.Core.Model.BoxFace"), 4 | 8 | 16 | 32));
+    var pattern = With(With(Get(spec, "Pattern")!, "Field", E("FurnitureBuilder.Core.Patterns.PatternField", "Wave")), "Amplitude", 0.5);
+    pattern = With(pattern, "PanelSize", 1.25);
+    Set(spec, "Pattern", pattern);
+    // How far apart the push-out is on the two sides of each corner of the leg, at the same height.
+    double CornerGap(bool wrap)
+    {
+        Set(spec, "WrapParts", wrap);
+        var r = Build(spec);
+        var faces = ((System.Collections.IList)Get(r, "Faces")!).Cast<object>().Where(f => ((string)Get(f, "Name")!).StartsWith("Leg front left ")).ToList();
+        var leg = ((System.Collections.IList)Get(r, "Body")!).Cast<object>().Select(b => (Brep)Get(b, "Brep")!).First(b => b.GetBoundingBox(true).Min.X < 3 && b.GetBoundingBox(true).Min.Y < 3);
+        var box = leg.GetBoundingBox(true);
+        var corners = new[] { new Point2d(box.Min.X, box.Min.Y), new Point2d(box.Max.X, box.Min.Y), new Point2d(box.Max.X, box.Max.Y), new Point2d(box.Min.X, box.Max.Y) };
+        // For each face: (corner index, height) -> push-out at that edge point.
+        var edgePush = new List<Dictionary<(int, double), double>>();
+        foreach (var f in faces)
+        {
+            var srf = (Brep)Get(f, "Face")!;
+            srf.Faces[0].TryGetPlane(out var plane, 1e-6);
+            var map = new Dictionary<(int, double), double>();
+            foreach (var p in (Point3d[,])Get(f, "Grid")!)
+            {
+                var d = plane.DistanceTo(p);
+                var src = p - plane.Normal * d;
+                for (var c = 0; c < 4; c++)
+                    if (new Point2d(src.X, src.Y).DistanceTo(corners[c]) < 1e-4) map[(c, Math.Round(src.Z, 3))] = Math.Abs(d);
+            }
+            edgePush.Add(map);
+        }
+        var worst = 0.0;
+        for (var a = 0; a < edgePush.Count; a++)
+            for (var b = a + 1; b < edgePush.Count; b++)
+                foreach (var kv in edgePush[a])
+                    if (edgePush[b].TryGetValue(kv.Key, out var other)) worst = Math.Max(worst, Math.Abs(kv.Value - other));
+        return worst;
+    }
+    var perFace = CornerGap(false);
+    var wrapped = CornerGap(true);
+    var ok = wrapped < 0.01 && perFace > 0.01;
+    if (!ok) fails++;
+    output.AppendLine($"{(ok ? "PASS" : "FAIL")} wrap: corner mismatch on a leg {perFace:0.###} in per face, {wrapped:0.###} in wrapped (push-out either side of each corner)");
+}
+
+// One face with its own pattern, one face skipped.
+{
+    var spec = Default("Shelf");
+    var overrides = (System.Collections.IDictionary)Get(spec, "FaceOverrides")!;
+    var basePattern = Get(spec, "Pattern")!;
+    overrides["Side left left"] = With(basePattern, "Module", E("FurnitureBuilder.Core.Patterns.PanelModule", "Pyramid"));
+    overrides["Side right right"] = With(basePattern, "Skip", true);
+    var r = Build(spec);
+    var faces = ((System.Collections.IList)Get(r, "Faces")!).Cast<object>().ToList();
+    var names = (List<string>)Get(r, "FaceNames")!;
+    var left = faces.FirstOrDefault(f => (string)Get(f, "Name")! == "Side left left");
+    var leftModule = left == null ? "none" : Get(Get(left, "Pattern")!, "Module")!.ToString();
+    var skipped = faces.All(f => (string)Get(f, "Name")! != "Side right right") && names.Contains("Side right right");
+    var ok = leftModule == "Pyramid" && skipped && faces.Count == names.Count - 1;
+    if (!ok) fails++;
+    output.AppendLine($"{(ok ? "PASS" : "FAIL")} per-face: left side uses {leftModule}, right side skipped = {skipped}, {faces.Count} of {names.Count} faces panelled");
+}
+
+// A custom panel shape: a small dome-topped block picked from the document, fitted into every panel.
+{
+    var dome = Brep.CreateFromSphere(new Sphere(new Point3d(0, 0, 0), 1));
+    var module = Brep.CreateBooleanIntersection(dome, Brep.CreateFromBox(new BoundingBox(-1, -1, 0, 1, 1, 1)), 0.001)?[0] ?? dome;
+    var moduleId = doc.Objects.AddBrep(module);
+    var spec = Default("Stool");
+    Set(spec, "Pattern", With(With(Get(spec, "Pattern")!, "Module", E("FurnitureBuilder.Core.Patterns.PanelModule", "Custom")), "CustomModuleId", moduleId.ToString()));
+    var r = Build(spec);
+    var face = ((System.Collections.IList)Get(r, "Faces")!).Cast<object>().First();
+    var cells = ((System.Collections.ICollection)Get(face, "CustomCells")!).Count;
+    var before = doc.Objects.Count;
+    var added = (int)Bake(r, spec, new Point3d(0, -60, 0));
+    var shapes = doc.Objects.Count(o => (o.Attributes.Name ?? "").Contains(" shape "));
+    var valid = doc.Objects.Where(o => (o.Attributes.Name ?? "").Contains(" shape ")).All(o => o.Geometry is Brep b ? b.IsValid : o.Geometry.IsValid);
+    var ok = cells > 0 && shapes == cells && valid;
+    if (!ok) fails++;
+    output.AppendLine($"{(ok ? "PASS" : "FAIL")} custom shape: {cells} panels, {shapes} fitted shapes baked, all valid = {valid}");
+    doc.Objects.Delete(moduleId, true);
+
+    // Edit: find the stool from one of its objects, change it, rebuild it in place under the same name.
+    var any = doc.Objects.First(o => o.Attributes.GetUserString("FurnitureBuilder.Piece") is string n && n.StartsWith("Stool") && o.Attributes.Name == "Seat");
+    var piece = baker.GetMethod("Find")!.Invoke(null, new object[] { doc, any })!;
+    var name = (string)Get(piece, "Name")!;
+    var place = (Point3d)Get(piece, "Place")!;
+    var oldCount = ((System.Collections.ICollection)Get(piece, "Objects")!).Count;
+    var edited = Get(piece, "Spec")!;
+    edited.GetType().GetMethod("Set")!.Invoke(edited, new object[] { "height", 30.0 });
+    baker.GetMethod("Delete")!.Invoke(null, new[] { doc, piece });
+    Bake(Build(edited), edited, place, name);
+    var seat = doc.Objects.First(o => o.Attributes.GetUserString("FurnitureBuilder.Piece") == name && o.Attributes.Name == "Seat");
+    var top = seat.Geometry.GetBoundingBox(true).Max.Z;
+    var newCount = doc.Objects.Count(o => o.Attributes.GetUserString("FurnitureBuilder.Piece") == name);
+    var ok2 = Math.Abs(top - 30) < 1e-6 && Math.Abs(place.Y + 60) < 1e-9 && newCount > 0;
+    if (!ok2) fails++;
+    output.AppendLine($"{(ok2 ? "PASS" : "FAIL")} edit: {name} found at {place} with {oldCount} objects, rebuilt with {newCount}, seat top now {top:0.###} in");
 }
 
 // Pictures: every baked object's render mesh, written as one .obj per layer group (body / panels).

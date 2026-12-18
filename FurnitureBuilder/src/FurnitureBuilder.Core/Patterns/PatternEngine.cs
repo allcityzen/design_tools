@@ -33,17 +33,25 @@ public sealed class PatternEngine
     /// panel indices (used by Checker). <paramref name="quarterTurn"/> evaluates the same field a quarter-cycle on, which
     /// is what drives the sideways movement so corners trace loops rather than lines as the phase changes.
     /// </summary>
-    public double Field(double u, double v, double lengthU, double lengthV, int i = 0, int j = 0, bool quarterTurn = false)
+    public double Field(double u, double v, double lengthU, double lengthV, int i = 0, int j = 0, bool quarterTurn = false) =>
+        FieldAt(u * lengthU, v * lengthV, lengthU, lengthV, i, j, quarterTurn);
+
+    /// <summary>
+    /// The field at (<paramref name="x"/>, <paramref name="y"/>) inches into a pattern area <paramref name="lengthU"/> by
+    /// <paramref name="lengthV"/>. A face uses its own size; a wrapped part uses one area for all its faces, so the
+    /// pattern runs on across the edges.
+    /// </summary>
+    public double FieldAt(double x, double y, double lengthU, double lengthV, int i = 0, int j = 0, bool quarterTurn = false)
     {
         var s = _spec;
-        var x = u * lengthU;
-        var y = v * lengthV;
         var lambda = Math.Max(0.01, s.Wavelength);
         var phase = s.Phase * Math.PI / 180 + (quarterTurn ? Math.PI / 2 : 0);
         var dir = s.Direction * Math.PI / 180;
         var ax = s.AttractorU * lengthU;
         var ay = s.AttractorV * lengthV;
         var r = Math.Sqrt((x - ax) * (x - ax) + (y - ay) * (y - ay));
+        var u = lengthU > 0 ? x / lengthU : 0;
+        var v = lengthV > 0 ? y / lengthV : 0;
 
         var f = s.Field switch
         {
@@ -61,13 +69,17 @@ public sealed class PatternEngine
         return s.Invert ? -f : f;
     }
 
-    /// <summary>How a corner or panel centre at (u, v) moves.</summary>
-    public PanelMotion Motion(double u, double v, double lengthU, double lengthV, int i = 0, int j = 0)
+    /// <summary>How a point (x, y) inches into a pattern area moves.</summary>
+    public PanelMotion MotionAt(double x, double y, double lengthU, double lengthV, int i = 0, int j = 0)
     {
-        var f = Field(u, v, lengthU, lengthV, i, j);
-        var q = (_spec.ShiftU != 0 || _spec.ShiftV != 0) ? Field(u, v, lengthU, lengthV, i, j, quarterTurn: true) : 0;
+        var f = FieldAt(x, y, lengthU, lengthV, i, j);
+        var q = (_spec.ShiftU != 0 || _spec.ShiftV != 0) ? FieldAt(x, y, lengthU, lengthV, i, j, quarterTurn: true) : 0;
         return new PanelMotion(f, _spec.Amplitude * f, _spec.ShiftU * q, _spec.ShiftV * q);
     }
+
+    /// <summary>How a corner or panel centre at (u, v) moves.</summary>
+    public PanelMotion Motion(double u, double v, double lengthU, double lengthV, int i = 0, int j = 0) =>
+        MotionAt(u * lengthU, v * lengthV, lengthU, lengthV, i, j);
 
     private static double Attractor(double r, double falloff, double phase)
     {
