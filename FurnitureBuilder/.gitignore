@@ -1,0 +1,15 @@
+# macOS metadata
+._*
+.DS_Store
+
+
+# build output
+bin/
+obj/
+*.user
+.vs/
+
+
+# Test run output (hang dumps can be gigabytes)
+**/TestResults/
+
