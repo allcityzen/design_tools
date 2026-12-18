@@ -36,7 +36,7 @@ public sealed class FurnitureDialog : Dialog<DialogChoice>
     private readonly UITimer _timer = new() { Interval = 0.12 };
     private readonly CheckBox _animate = new() { Text = "Animate" };
     private readonly List<(BoxFace Face, CheckBox Box)> _faceBoxes = [];
-    private Slider? _phase;
+    private Action<double>? _setPhase;
     private List<string> _faceNames = [];
     private bool _dirty;
     private bool _loading;
@@ -66,7 +66,8 @@ public sealed class FurnitureDialog : Dialog<DialogChoice>
         Title = title;
         Resizable = true;
         Padding = new Padding(10);
-        MinimumSize = new Size(400, 640);
+        MinimumSize = new Size(290, 480);
+        ClientSize = new Size(310, 760);
         Result = DialogChoice.Cancel;
 
         var kind = new DropDown { DataStore = FurnitureCatalog.Kinds.Cast<object>().ToList(), SelectedIndex = FurnitureCatalog.Kinds.ToList().IndexOf(Spec.Kind) };
@@ -92,7 +93,7 @@ public sealed class FurnitureDialog : Dialog<DialogChoice>
         DefaultButton = bake;
         AbortButton = cancel;
 
-        var wrapBox = new CheckBox { Text = "Wrap the pattern around each part as one piece", Checked = Spec.WrapParts };
+        var wrapBox = new CheckBox { Text = "Wrap pattern around each part", Checked = Spec.WrapParts };
         wrapBox.CheckedChanged += (_, _) => { Spec.WrapParts = wrapBox.Checked == true; MarkDirty(); };
 
         _target.DataStore = new List<object> { AllFaces };
@@ -108,7 +109,7 @@ public sealed class FurnitureDialog : Dialog<DialogChoice>
 
         var layout = new DynamicLayout { Spacing = new Size(6, 6) };
         layout.Add(Heading("Piece"));
-        layout.AddRow(new Label { Text = "Type" }, kind);
+        layout.Add(Labeled("Type", kind));
         layout.Add(_description);
         layout.Add(_sizes);
         layout.Add(Heading("Panels"));
@@ -117,7 +118,7 @@ public sealed class FurnitureDialog : Dialog<DialogChoice>
         layout.Add(wrapBox);
         layout.Add(_pick);
         layout.Add(Heading("Pattern"));
-        layout.AddRow(new Label { Text = "Pattern for" }, _target);
+        layout.Add(Labeled("Pattern for", _target));
         layout.Add(_pattern);
         layout.Add(Heading("Output"));
         layout.Add(OutputRows());
@@ -141,12 +142,9 @@ public sealed class FurnitureDialog : Dialog<DialogChoice>
             {
                 var next = (Current.Phase + 8) % 360;
                 Current = Current with { Phase = next };
-                if (_phase != null)
-                {
-                    _loading = true;
-                    _phase.Value = (int)next;
-                    _loading = false;
-                }
+                _loading = true;
+                _setPhase?.Invoke(next);
+                _loading = false;
                 _dirty = true;
             }
             if (!_dirty) return;
@@ -210,9 +208,9 @@ public sealed class FurnitureDialog : Dialog<DialogChoice>
         {
             var def = p;
             if (def.IsLength)
-                sizes.AddRow(Length(def.Label, () => Spec.Get(def.Key), v => Spec.Set(def.Key, v), def.Min, def.Max));
+                sizes.Add(Length(def.Label, () => Spec.Get(def.Key), v => Spec.Set(def.Key, v), def.Min, def.Max));
             else
-                sizes.AddRow(Number(def.Label, () => Spec.Get(def.Key), v => Spec.Set(def.Key, v), def.Min, def.Max, def.IsCount ? 0 : 1));
+                sizes.Add(Number(def.Label, () => Spec.Get(def.Key), v => Spec.Set(def.Key, v), def.Min, def.Max, def.IsCount ? 0 : 1));
         }
         _sizes.Content = sizes;
 
@@ -221,10 +219,10 @@ public sealed class FurnitureDialog : Dialog<DialogChoice>
             : FurnitureLayout.Build(Spec).Select(p => p.Role).Distinct().ToList();
         var rows = new DynamicLayout { Spacing = new Size(6, 2) };
         if (roles.Count > 0) rows.Add(new Label { Text = "Parts that get panels" });
-        for (var i = 0; i < roles.Count; i += 3)
+        for (var i = 0; i < roles.Count; i += 2)
         {
             var row = new List<Control>();
-            foreach (var role in roles.Skip(i).Take(3))
+            foreach (var role in roles.Skip(i).Take(2))
             {
                 var r = role;
                 var box = new CheckBox { Text = r.ToString(), Checked = Spec.PanelRoles.Contains(r) };
@@ -249,10 +247,10 @@ public sealed class FurnitureDialog : Dialog<DialogChoice>
         var layout = new DynamicLayout { Spacing = new Size(6, 2) };
         layout.Add(new Label { Text = "Sides of those parts" });
         BoxFace[] faces = [BoxFace.Top, BoxFace.Front, BoxFace.Left, BoxFace.Bottom, BoxFace.Back, BoxFace.Right];
-        for (var i = 0; i < faces.Length; i += 3)
+        for (var i = 0; i < faces.Length; i += 2)
         {
             var row = new List<Control>();
-            foreach (var f in faces.Skip(i).Take(3))
+            foreach (var f in faces.Skip(i).Take(2))
             {
                 var face = f;
                 var box = new CheckBox { Text = face.ToString(), Checked = Spec.PanelFaces.HasFlag(face) };
@@ -284,16 +282,17 @@ public sealed class FurnitureDialog : Dialog<DialogChoice>
                 Wrap = WrapMode.Word,
                 TextColor = Colors.Gray,
             });
-            var skip = new CheckBox { Text = "No panels on this face", Checked = Current.Skip };
+            var skip = new CheckBox { Text = "No panels here", Checked = Current.Skip };
             skip.CheckedChanged += (_, _) => { if (_loading) return; Current = Current with { Skip = skip.Checked == true }; MarkDirty(); };
-            var reset = new Button { Text = "Use the all-faces pattern", Enabled = own };
+            var reset = new Button { Text = "Use shared pattern", Enabled = own };
             reset.Click += (_, _) =>
             {
                 Spec.FaceOverrides.Remove(SelectedFace);
                 RebuildPattern();
                 MarkDirty();
             };
-            layout.AddRow(skip, reset);
+            layout.Add(skip);
+            layout.Add(reset);
         }
 
         var field = new DropDown { DataStore = Enum.GetValues<PatternField>().Cast<object>().ToList(), SelectedValue = Current.Field };
@@ -311,31 +310,24 @@ public sealed class FurnitureDialog : Dialog<DialogChoice>
             MarkDirty();
         };
         pickShape.Click += (_, _) => Close(DialogChoice.PickShape);
-        layout.AddRow(new Label { Text = "Field" }, field);
-        layout.AddRow(new Label { Text = "Panel shape" }, new StackLayout { Orientation = Orientation.Horizontal, Spacing = 6, Items = { module, pickShape } });
-        layout.AddRow(Length("Panel size", () => Current.PanelSize, v => Current = Current with { PanelSize = v }, 0.25, 48));
-        layout.AddRow(Length("Push out", () => Current.Amplitude, v => Current = Current with { Amplitude = v }, -24, 24));
-        layout.AddRow(Length("Slide along U", () => Current.ShiftU, v => Current = Current with { ShiftU = v }, -24, 24));
-        layout.AddRow(Length("Slide along V", () => Current.ShiftV, v => Current = Current with { ShiftV = v }, -24, 24));
-        layout.AddRow(Length("Wavelength", () => Current.Wavelength, v => Current = Current with { Wavelength = v }, 0.5, 240));
-        layout.AddRow(Number("Direction (°)", () => Current.Direction, v => Current = Current with { Direction = v }, -180, 180, 0));
-        layout.AddRow(Number("Attractor across U (0–1)", () => Current.AttractorU, v => Current = Current with { AttractorU = v }, 0, 1, 2));
-        layout.AddRow(Number("Attractor across V (0–1)", () => Current.AttractorV, v => Current = Current with { AttractorV = v }, 0, 1, 2));
-        layout.AddRow(Length("Attractor reach", () => Current.Falloff, v => Current = Current with { Falloff = v }, 0.5, 240));
-        layout.AddRow(Number("Noise seed", () => Current.Seed, v => Current = Current with { Seed = (int)v }, 0, 9999, 0));
-        layout.AddRow(Length("Gap between panels", () => Current.Gap, v => Current = Current with { Gap = v }, 0, 6));
-        layout.AddRow(Length("Panel depth", () => Current.Depth, v => Current = Current with { Depth = v }, 0, 24));
-        layout.AddRow(Number("Fin and louver turn (°)", () => Current.MaxRotation, v => Current = Current with { MaxRotation = v }, 0, 90, 0));
+        layout.Add(Labeled("Field", field));
+        layout.Add(Labeled("Panel shape", new TableLayout { Spacing = new Size(6, 0), Rows = { new TableRow(new TableCell(module, true), pickShape) } }));
+        layout.Add(Length("Panel size", () => Current.PanelSize, v => Current = Current with { PanelSize = v }, 0.25, 48));
+        layout.Add(Length("Push out", () => Current.Amplitude, v => Current = Current with { Amplitude = v }, -24, 24));
+        layout.Add(Length("Slide along U", () => Current.ShiftU, v => Current = Current with { ShiftU = v }, -24, 24));
+        layout.Add(Length("Slide along V", () => Current.ShiftV, v => Current = Current with { ShiftV = v }, -24, 24));
+        layout.Add(Length("Wavelength", () => Current.Wavelength, v => Current = Current with { Wavelength = v }, 0.5, 240));
+        layout.Add(Number("Direction (°)", () => Current.Direction, v => Current = Current with { Direction = v }, -180, 180, 0));
+        layout.Add(Number("Attractor across U (0–1)", () => Current.AttractorU, v => Current = Current with { AttractorU = v }, 0, 1, 2));
+        layout.Add(Number("Attractor across V (0–1)", () => Current.AttractorV, v => Current = Current with { AttractorV = v }, 0, 1, 2));
+        layout.Add(Length("Attractor reach", () => Current.Falloff, v => Current = Current with { Falloff = v }, 0.5, 240));
+        layout.Add(Number("Noise seed", () => Current.Seed, v => Current = Current with { Seed = (int)v }, 0, 9999, 0));
+        layout.Add(Length("Gap between panels", () => Current.Gap, v => Current = Current with { Gap = v }, 0, 6));
+        layout.Add(Length("Panel depth", () => Current.Depth, v => Current = Current with { Depth = v }, 0, 24));
+        layout.Add(Number("Fin and louver turn (°)", () => Current.MaxRotation, v => Current = Current with { MaxRotation = v }, 0, 90, 0));
 
-        _phase = new Slider { MinValue = 0, MaxValue = 360, Width = 160, Value = (int)Current.Phase };
-        var phase = _phase;
-        phase.ValueChanged += (_, _) =>
-        {
-            if (_loading) return;
-            Current = Current with { Phase = phase.Value };
-            MarkDirty();
-        };
-        layout.AddRow(new Label { Text = "Phase" }, new StackLayout { Orientation = Orientation.Horizontal, Spacing = 6, Items = { phase, _animate } });
+        layout.Add(Number("Phase (°)", () => Current.Phase, v => Current = Current with { Phase = v }, 0, 360, 0, out _setPhase));
+        layout.Add(_animate);
         var invert = new CheckBox { Text = "Invert the pattern", Checked = Current.Invert };
         invert.CheckedChanged += (_, _) => { if (_loading) return; Current = Current with { Invert = invert.Checked == true }; MarkDirty(); };
         layout.Add(invert);
@@ -346,43 +338,95 @@ public sealed class FurnitureDialog : Dialog<DialogChoice>
     private Control OutputRows()
     {
         var layout = new DynamicLayout { Spacing = new Size(6, 4) };
-        var output = new DropDown { DataStore = new List<object> { "Polysurfaces (one per panel)", "Mesh (one per face, lighter)" }, SelectedIndex = Output == PanelOutput.Mesh ? 1 : 0 };
+        var output = new DropDown { DataStore = new List<object> { "Polysurfaces", "Mesh (lighter)" }, SelectedIndex = Output == PanelOutput.Mesh ? 1 : 0 };
         output.SelectedIndexChanged += (_, _) => Output = output.SelectedIndex == 1 ? PanelOutput.Mesh : PanelOutput.Polysurfaces;
-        layout.AddRow(new Label { Text = "Panels as" }, output);
-        var grid = new CheckBox { Text = "Also bake faces and grid points for PanelingTools and Grasshopper", Checked = BakeGrid };
+        layout.Add(Labeled("Panels as", output));
+        var grid = new CheckBox { Text = "Bake grid for PanelingTools", Checked = BakeGrid };
         grid.CheckedChanged += (_, _) => BakeGrid = grid.Checked == true;
         layout.Add(grid);
         return layout;
     }
 
-    /// <summary>A row for a length in inches, shown in the document's units.</summary>
-    private TableRow Length(string label, Func<double> get, Action<double> set, double min, double max)
+    /// <summary>A label above its control, so the window stays narrow.</summary>
+    private static Control Labeled(string label, Control control) => new StackLayout
     {
-        var stepper = new NumericStepper
-        {
-            MinValue = min * _toShown,
-            MaxValue = max * _toShown,
-            DecimalPlaces = _toShown >= 10 ? 1 : 3,
-            Increment = _toShown >= 10 ? 1 : 0.125,
-            Value = get() * _toShown,
-            Width = 110,
-        };
-        stepper.ValueChanged += (_, _) => { if (_loading) return; set(stepper.Value / _toShown); MarkDirty(); };
-        return new TableRow(new Label { Text = $"{label} ({_unit})", VerticalAlignment = VerticalAlignment.Center }, stepper);
-    }
+        Spacing = 2,
+        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        Items = { new Label { Text = label }, control },
+    };
 
-    private TableRow Number(string label, Func<double> get, Action<double> set, double min, double max, int decimals)
+    /// <summary>A length in inches, shown in the document's units: a slider with a box to type the number.</summary>
+    private Control Length(string label, Func<double> get, Action<double> set, double min, double max) =>
+        SliderRow($"{label} ({_unit})", () => get() * _toShown, v => set(v / _toShown), min * _toShown, max * _toShown,
+            _toShown >= 10 ? 1 : 3, out _);
+
+    private Control Number(string label, Func<double> get, Action<double> set, double min, double max, int decimals) =>
+        SliderRow(label, get, set, min, max, decimals, out _);
+
+    private Control Number(string label, Func<double> get, Action<double> set, double min, double max, int decimals, out Action<double> show) =>
+        SliderRow(label, get, set, min, max, decimals, out show);
+
+    /// <summary>
+    /// A label, then a slider across the window with a number box beside it. Dragging the slider updates the box; typing
+    /// a number (Enter or leaving the box) moves the slider. <paramref name="show"/> sets both from outside without
+    /// raising a change.
+    /// </summary>
+    private Control SliderRow(string label, Func<double> get, Action<double> set, double min, double max, int decimals, out Action<double> show)
     {
-        var stepper = new NumericStepper
+        const int Steps = 1000;
+        var whole = decimals == 0 && max - min <= Steps;
+        var steps = whole ? (int)Math.Round(max - min) : Steps;
+        double FromSlider(int v) => min + (max - min) * v / steps;
+        int ToSlider(double v) => (int)Math.Round(Math.Clamp((v - min) / (max - min), 0, 1) * steps);
+
+        var slider = new Slider { MinValue = 0, MaxValue = steps, Value = ToSlider(get()), SnapToTick = false };
+        var box = new NumericStepper
         {
             MinValue = min,
             MaxValue = max,
             DecimalPlaces = decimals,
-            Increment = decimals == 0 ? 1 : Math.Pow(10, -decimals) * 5,
+            Increment = decimals == 0 ? 1 : Math.Pow(10, -Math.Min(decimals, 2)) * (decimals >= 3 ? 12.5 : 5),
             Value = get(),
-            Width = 110,
+            Width = 72,
         };
-        stepper.ValueChanged += (_, _) => { if (_loading) return; set(stepper.Value); MarkDirty(); };
-        return new TableRow(new Label { Text = label, VerticalAlignment = VerticalAlignment.Center }, stepper);
+        var syncing = false;
+        slider.ValueChanged += (_, _) =>
+        {
+            if (syncing) return;
+            var v = Math.Round(FromSlider(slider.Value), decimals);
+            syncing = true;
+            box.Value = v;
+            syncing = false;
+            if (_loading) return;
+            set(v);
+            MarkDirty();
+        };
+        box.ValueChanged += (_, _) =>
+        {
+            if (syncing) return;
+            syncing = true;
+            slider.Value = ToSlider(box.Value);
+            syncing = false;
+            if (_loading) return;
+            set(box.Value);
+            MarkDirty();
+        };
+        show = v =>
+        {
+            syncing = true;
+            box.Value = v;
+            slider.Value = ToSlider(v);
+            syncing = false;
+        };
+        return new StackLayout
+        {
+            Spacing = 0,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Items =
+            {
+                new Label { Text = label },
+                new TableLayout { Spacing = new Size(6, 0), Rows = { new TableRow(new TableCell(slider, true), box) } },
+            },
+        };
     }
 }

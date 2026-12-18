@@ -86,6 +86,7 @@ internal sealed class BuilderSession
                         }
                     };
                     dialog.FaceSelected += face => { preview.Highlight = face; preview.Redraw(); };
+                    WindowPlacement.AtTopView(dialog, _doc);
                     choice = dialog.ShowSemiModal(_doc, RhinoEtoApp.MainWindow);
                 }
                 spec = dialog.Spec.Clone();
