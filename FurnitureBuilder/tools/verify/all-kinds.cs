@@ -12,8 +12,9 @@ System.Reflection.Assembly LoadBytes(string file)
     using var ms = new System.IO.MemoryStream(System.IO.File.ReadAllBytes(System.IO.Path.Combine(install, file)));
     return alc.LoadFromStream(ms);
 }
-var coreAsm = LoadBytes("FurnitureBuilder.Core.dll");
+
 var pluginAsm = LoadBytes("FurnitureBuilder.Rhino.rhp");
+var coreAsm = pluginAsm;
 Type T(string name) => coreAsm.GetType(name) ?? pluginAsm.GetType(name) ?? throw new Exception("type not found: " + name);
 object E(string type, string value) => Enum.Parse(T(type), value);
 object? Get(object o, string prop) => o.GetType().GetProperty(prop)!.GetValue(o);

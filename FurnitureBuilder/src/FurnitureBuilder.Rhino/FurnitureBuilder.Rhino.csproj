@@ -16,8 +16,10 @@
   <ItemGroup>
     <PackageReference Include="RhinoCommon" Version="8.36.26293.11001" ExcludeAssets="runtime" PrivateAssets="all" />
   </ItemGroup>
+  <!-- The core code is compiled into the .rhp itself, so the plug-in is one file: Rhino 9 fails to look up a
+       separate FurnitureBuilder.Core.dll next to the .rhp on the exFAT ACZen drive. -->
   <ItemGroup>
-    <ProjectReference Include="..\FurnitureBuilder.Core\FurnitureBuilder.Core.csproj" />
+    <Compile Include="..\FurnitureBuilder.Core\**\*.cs" Exclude="..\FurnitureBuilder.Core\obj\**;..\FurnitureBuilder.Core\bin\**;..\FurnitureBuilder.Core\**\._*" LinkBase="Core" />
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\grasshopper\**\*" Exclude="..\..\grasshopper\**\._*;..\..\grasshopper\**\.DS_Store" LinkBase="grasshopper" CopyToOutputDirectory="PreserveNewest" />

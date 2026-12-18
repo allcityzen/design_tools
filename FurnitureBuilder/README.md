@@ -66,5 +66,5 @@ dotnet test tests/FurnitureBuilder.Core.Tests
 ```
 
 `src/FurnitureBuilder.Rhino/bin/Release/net7.0/FurnitureBuilder.Rhino.rhp`: drag it onto Rhino 8 or later to
-install. `FurnitureBuilder.Core` has no Rhino dependency and holds the layouts and the pattern maths, which is
+install. `FurnitureBuilder.Core` (compiled into the .rhp, so the plug-in is one file) has no Rhino dependency and holds the layouts and the pattern maths, which is
 what the tests cover.
