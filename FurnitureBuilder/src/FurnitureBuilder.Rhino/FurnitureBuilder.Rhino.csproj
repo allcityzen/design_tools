@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net7.0</TargetFramework>
+    <TargetExt>.rhp</TargetExt>
+    <RootNamespace>FurnitureBuilder.Rhino</RootNamespace>
+    <AssemblyName>FurnitureBuilder.Rhino</AssemblyName>
+    <Version>0.1.0</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <!-- Rhino identifies the plug-in by the assembly Guid; keep it fixed. -->
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.InteropServices.GuidAttribute">
+      <_Parameter1>8d2e6f41-3b7a-4c19-9e05-6a1f2c7d4b83</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="RhinoCommon" Version="8.36.26293.11001" ExcludeAssets="runtime" PrivateAssets="all" />
+  </ItemGroup>
+  <!-- The core code is compiled into the .rhp itself, so the plug-in is one file: Rhino 9 fails to look up a
+       separate FurnitureBuilder.Core.dll next to the .rhp on the exFAT ACZen drive. -->
+  <ItemGroup>
+    <Compile Include="..\FurnitureBuilder.Core\**\*.cs" Exclude="..\FurnitureBuilder.Core\obj\**;..\FurnitureBuilder.Core\bin\**;..\FurnitureBuilder.Core\**\._*" LinkBase="Core" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="..\..\grasshopper\**\*" Exclude="..\..\grasshopper\**\._*;..\..\grasshopper\**\.DS_Store" LinkBase="grasshopper" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
