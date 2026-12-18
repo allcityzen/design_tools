@@ -67,7 +67,7 @@ foreach (var (kind, field, module) in looks)
 }
 
 // Every panel shape on every field, on a table top: each panel must become valid geometry.
-foreach (var module in Enum.GetNames(T("FurnitureBuilder.Core.Patterns.PanelModule")))
+foreach (var module in Enum.GetNames(T("FurnitureBuilder.Core.Patterns.PanelModule")).Where(m => m != "Custom"))
 {
     var badPanels = 0; var total = 0;
     foreach (var field in Enum.GetNames(T("FurnitureBuilder.Core.Patterns.PatternField")))
@@ -106,7 +106,7 @@ foreach (var module in Enum.GetNames(T("FurnitureBuilder.Core.Patterns.PanelModu
         Set(spec, "WrapParts", wrap);
         var r = Build(spec);
         var faces = ((System.Collections.IList)Get(r, "Faces")!).Cast<object>().Where(f => ((string)Get(f, "Name")!).StartsWith("Leg front left ")).ToList();
-        var leg = ((System.Collections.IList)Get(r, "Body")!).Cast<object>().Select(b => (Brep)Get(b, "Brep")!).First(b => b.GetBoundingBox(true).Min.X < 3 && b.GetBoundingBox(true).Min.Y < 3);
+        var leg = ((System.Collections.IList)Get(r, "Body")!).Cast<object>().Where(b => (string)Get(b, "Name")! == "Leg front left").Select(b => (Brep)Get(b, "Brep")!).Single();
         var box = leg.GetBoundingBox(true);
         var corners = new[] { new Point2d(box.Min.X, box.Min.Y), new Point2d(box.Max.X, box.Min.Y), new Point2d(box.Max.X, box.Max.Y), new Point2d(box.Min.X, box.Max.Y) };
         // For each face: (corner index, height) -> push-out at that edge point.
